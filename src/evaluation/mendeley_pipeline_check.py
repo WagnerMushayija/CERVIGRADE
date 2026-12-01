@@ -11,7 +11,7 @@ Photos are picked at random with seed 42. One photo takes roughly 45 s to 3 min 
 import csv, glob, os, random, sys, time
 
 sys.path.insert(0, os.getcwd())
-import pipeline  # noqa: E402  (src/app/backend)
+from services import pipeline  # noqa: E402  (src/app/backend)
 
 TIER = {"Negative": "negative", "ASC-US": "low", "LSIL": "low", "ASC-H": "high", "HSIL": "high", "SCC": "high"}
 FOLDER_LABEL = {"High squamous intra-epithelial lesion": "HSIL", "Low squamous intra-epithelial lesion": "LSIL",

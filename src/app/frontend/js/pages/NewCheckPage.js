@@ -20,6 +20,8 @@ export class NewCheckPage extends Page {
     view.replaceChildren(
       el("div", { class: "page-head" }, el("div", {}, el("h1", { class: "page-title" }, "New check"),
         el("p", { class: "page-sub" }, "Enter the patient's code and add the microscope photos from one slide. The tool finds the cells in each photo and grades them, then a clinician reviews the result."))),
+      el("div", { class: "notice" }, el("b", {}, "Decision support, not a diagnosis. "),
+        "CerviGrade suggests a grade for a trained reader to confirm. It does not replace a pathologist or a clinical decision. It accepts microscope photos of stained Pap smears only: other pictures, and photos unlike its training data, are refused with a message instead of a grade."),
       el("div", { class: "card form-card" },
         el("div", { class: "grid2" },
           el("div", { class: "field" }, el("label", { for: "pc" }, "Patient code"), this._code, this._codes, el("span", { class: "hint" }, "A code only, such as RW-0142. Never the patient's name.")),

@@ -14,6 +14,10 @@ In a second terminal (one-time install: pip install pytest playwright, then: pla
 
 The tests create their own technician and clinician accounts, and deactivate them at the end.
 Set CERVIGRADE_E2E_HEADED=1 to watch the browser work.
+
+The input check: a made-up picture passes the basic image check but is, rightly, refused by the feature gate when the
+server has models/ood_stats.npz. For a server with the gate on (the Azure server), set CERVIGRADE_E2E_PHOTO to the path
+of a real smear photo or crop; otherwise run the server with CERVIGRADE_OOD_STATS pointing at a file that does not exist.
 """
 
 import io
@@ -36,10 +40,30 @@ pytestmark = pytest.mark.skipif(not URL, reason="set CERVIGRADE_E2E_URL (and the
 
 
 def one_cell_png():
-    """A 200 x 200 picture. Small photos are graded as one cell, so this finishes in seconds."""
-    img = Image.effect_noise((200, 200), 60).convert("RGB")
+    """
+    A 200 x 200 picture that gets through the input check, so a grade is saved. Small photos are graded as one cell, so
+    this finishes in seconds. It is the file named by CERVIGRADE_E2E_PHOTO when that is set, otherwise a made-up
+    pale picture with purple blobs.
+    """
+    real = os.environ.get("CERVIGRADE_E2E_PHOTO")
+    if real:
+        with open(real, "rb") as fh:
+            return fh.read()
+    import numpy as np
+    arr = np.full((200, 200, 3), (228, 218, 226), dtype=float)
+    yy, xx = np.ogrid[:200, :200]
+    for cx, cy, r, colour in [(60, 70, 22, (120, 70, 150)), (130, 120, 28, (150, 90, 170)), (100, 40, 14, (170, 110, 180))]:
+        arr[(xx - cx) ** 2 + (yy - cy) ** 2 <= r * r] = colour
+    arr += np.random.default_rng(0).normal(0, 3, arr.shape)
     buf = io.BytesIO()
-    img.save(buf, format="PNG")
+    Image.fromarray(arr.clip(0, 255).astype("uint8")).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def flat_grey_png():
+    """Not a smear photo: one flat colour. The basic image check refuses it whether or not the feature gate is on."""
+    buf = io.BytesIO()
+    Image.new("RGB", (300, 300), (128, 128, 128)).save(buf, format="PNG")
     return buf.getvalue()
 
 
@@ -100,7 +124,17 @@ def sign_in(page, email, password=PASSWORD):
     page.wait_for_selector("#lu")
     page.fill("#lu", email)
     page.fill("#lp", password)
+    page.check("#lc")                                  # the Privacy Policy box on the sign-in page
     page.click("button[type=submit]")
+
+
+def test_a_picture_that_is_not_a_smear_is_refused_with_a_message_and_no_grade(api, accounts):
+    tech = api.post("/auth/login", data={"username": accounts["technician"]["email"], "password": PASSWORD}).json()["token"]
+    r = api.post("/slides", headers={"Authorization": "Bearer " + tech}, timeout=GRADING_TIMEOUT_MS, multipart={
+        "patient_code": f"E2E-REFUSE-{uuid.uuid4().hex[:6]}", "files": {"name": "grey.png", "mimeType": "image/png", "buffer": flat_grey_png()}})
+    assert r.status == 201, r.text()
+    prediction = r.json()["images"][0]["prediction"]
+    assert prediction["error"].startswith("Not graded") and not prediction.get("predicted_class")
 
 
 def test_an_outside_email_is_refused(page):

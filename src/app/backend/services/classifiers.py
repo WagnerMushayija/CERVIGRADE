@@ -41,6 +41,13 @@ class Classifier(ABC):
     def predict(self, crops_bgr) -> np.ndarray:
         """Crops in (OpenCV BGR arrays of any size), an (n, 6) array of probabilities out, in CLASS_NAMES order."""
 
+    def predict_with_features(self, crops_bgr):
+        """
+        Probabilities and, when the classifier can give them, the feature vectors the grade was made from (one row per crop).
+        Features are what the input check uses to spot images unlike the training cells. The default has none.
+        """
+        return self.predict(crops_bgr), None
+
     def explain(self, crop_bgr, class_index):
         """A small heat grid (values 0..1) showing what pushed the model toward class_index, or None."""
         raise NotImplementedError(f"{type(self).__name__} cannot explain its grades.")
@@ -59,6 +66,7 @@ class EfficientNetClassifier(Classifier):
         self._path = path
         self._model = tf.keras.models.load_model(path)
         self._cam_parts = None                      # built the first time an explanation is asked for
+        self._two_heads = None                      # grades and features in one pass, built the first time they are asked for
 
     @property
     def name(self):
@@ -68,14 +76,25 @@ class EfficientNetClassifier(Classifier):
     def version(self):
         return datetime.fromtimestamp(os.path.getmtime(self._path), tz=timezone.utc).strftime("%Y-%m-%d")
 
-    def predict(self, crops_bgr):
+    @staticmethod
+    def _prepare(crops_bgr):
         """Same steps as the training notebooks: BGR -> RGB, resize to 224 (bilinear), EfficientNet preprocess."""
         import cv2
         import tensorflow as tf
         batch = np.stack([cv2.resize(cv2.cvtColor(c, cv2.COLOR_BGR2RGB), (224, 224), interpolation=cv2.INTER_LINEAR)
                           for c in crops_bgr]).astype("float32")
-        batch = tf.keras.applications.efficientnet.preprocess_input(batch)
-        return self._model.predict(batch, batch_size=32, verbose=0)
+        return tf.keras.applications.efficientnet.preprocess_input(batch)
+
+    def predict(self, crops_bgr):
+        return self._model.predict(self._prepare(crops_bgr), batch_size=32, verbose=0)
+
+    def predict_with_features(self, crops_bgr):
+        """One pass that returns the six probabilities and the 1,280 numbers the last layer reads (the layer's input)."""
+        import tensorflow as tf
+        if self._two_heads is None:
+            self._two_heads = tf.keras.Model(self._model.input, [self._model.output, self._model.layers[-1].input])
+        probs, feats = self._two_heads.predict(self._prepare(crops_bgr), batch_size=32, verbose=0)
+        return probs, feats
 
     def _cam_setup(self):
         """Split the model into (backbone that also returns the last conv maps, dense head weights). Built once."""

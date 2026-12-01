@@ -14,6 +14,12 @@ false alarms. If the weights for the detector are missing, a small photo is grad
 
 Settings come from the notebook run: oversampled detector at 0.25, CNN cut-off 0.9.
 
+Before and during grading the photo goes through an input check, so that a picture that is not a Pap smear is
+refused instead of being given a grade:
+  layer 1  services/validation.py   too small, one flat colour, too dark, all white, or no colour at all
+  layer 2  services/ood.py          cells whose features are unlike the training cells are not counted, and a photo
+                                    where half or more of the cells are unlike them is refused
+
 Two classes do the work:
   CellDetector   finds the cells (the YOLO model)
   FieldPipeline  joins a detector and a classifier (classifiers.py) and produces the result for a photo
@@ -26,9 +32,11 @@ import time
 import numpy as np
 
 from core.config import REPO_ROOT
+from services import validation
 from services.classifiers import ModelLoadError, load_classifier
 from services.grading import (CLASS_NAMES, LOW_CONFIDENCE, SEVERITY_RANK, TIER_LABELS, TIER_RANK,
                                   describe, tier_of_class, tier_probabilities)
+from services.ood import REJECT_SHARE, FeatureGate
 
 DETECTOR_PATH = os.environ.get("CERVIGRADE_DETECTOR", os.path.join(REPO_ROOT, "models", "stage2_severity_oversampled_best.pt"))
 DET_CONF = float(os.environ.get("CERVIGRADE_DET_CONF", "0.25"))     # the detector keeps every box above this
@@ -37,6 +45,8 @@ TILE, STRIDE, CROP = 224, 112, 200                                  # detector w
 SMALL_IMAGE = 400          # a photo no bigger than this on both sides is treated as one cropped cell
 MAX_CELLS = 400            # the most boxes graded in one photo (highest detector confidence first)
 MAX_PIXELS = 40_000_000    # refuse absurdly large photos
+NOT_A_SMEAR = ("Not graded. This does not look like the kind of Pap smear photo CerviGrade was built for: its cells are unlike "
+               "the ones the grader was trained on. Check the image, or send the slide for a laboratory reading.")
 
 
 def _tile_starts(length, tile, stride):
@@ -117,10 +127,11 @@ class CellDetector:
 class FieldPipeline:
     """Grades uploaded photos. Holds one detector and one classifier and shares them between requests."""
 
-    def __init__(self, detector, classifier, cnn_sure=CNN_SURE):
+    def __init__(self, detector, classifier, cnn_sure=CNN_SURE, gate=None):
         self.detector = detector
         self.classifier = classifier
         self.cnn_sure = cnn_sure
+        self.gate = gate                    # layer 2 of the input check (services/ood.py), or None when its statistics file is missing
         self._lock = threading.Lock()       # the models are shared, so one photo is analysed at a time
 
     # ---- public
@@ -136,6 +147,9 @@ class FieldPipeline:
         H, W = img.shape[:2]
         if H * W > MAX_PIXELS:
             return {"error": f"This photo is too large ({W} x {H} pixels)."}
+        problem = validation.check_image(img)           # layer 1 of the input check
+        if problem:
+            return {"error": "Not graded. " + problem}
 
         if not self.classifier.is_real:                 # placeholder predictor: keep the interface working without weights
             return self._grade_as_one_cell(img, mode="cell")
@@ -166,7 +180,10 @@ class FieldPipeline:
 
     # ---- one photo graded as a single cell (small photos, placeholder predictor, or no detector)
     def _grade_as_one_cell(self, img, mode):
-        row = self.classifier.predict([img])[0]
+        probs, feats = self.classifier.predict_with_features([img])
+        if self.gate is not None and feats is not None and self.gate.unfamiliar(feats)[0]:
+            return {"error": NOT_A_SMEAR}
+        row = probs[0]
         d = describe({CLASS_NAMES[k]: float(row[k]) for k in range(6)}, mock=not self.classifier.is_real)
         d["tier"] = tier_of_class(d["predicted_class"])
         d["tier_label"] = TIER_LABELS[d["tier"]]
@@ -188,21 +205,28 @@ class FieldPipeline:
         crops = [crop_at(img, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2) for b in boxes]
         t1 = time.perf_counter()
         with self._lock:
-            probs = self.classifier.predict(crops)                      # (n, 6)
+            probs, feats = self.classifier.predict_with_features(crops)     # (n, 6) and, when there is a gate, (n, 1280)
         classify_s = time.perf_counter() - t1
         print(f"[pipeline] {W}x{H} photo: {len(boxes)} cells, detector {detect_s:.1f} s, classifier {classify_s:.1f} s")
+
+        unfamiliar = np.zeros(len(boxes), dtype=bool)
+        if self.gate is not None and feats is not None:
+            unfamiliar = self.gate.unfamiliar(feats)
+            if unfamiliar.mean() >= REJECT_SHARE:
+                print(f"[pipeline] refused: {int(unfamiliar.sum())} of {len(boxes)} cells are unlike the training cells")
+                return {"error": NOT_A_SMEAR}
 
         cls = probs.argmax(1)
         conf = probs.max(1)
         neg = CLASS_NAMES.index("Negative")
-        counted = (cls == neg) | (conf >= self.cnn_sure)
+        counted = ((cls == neg) | (conf >= self.cnn_sure)) & ~unfamiliar     # an unfamiliar cell never decides the result
         names = [CLASS_NAMES[i] for i in cls]
         cells = []
         for i in range(len(boxes)):
             t = tier_of_class(names[i])
             cells.append({"box": [round(float(v), 1) for v in boxes[i]], "det": round(float(det_scores[i]), 3),
                           "cls": names[i], "conf": round(float(conf[i]), 3), "tier": t, "counted": bool(counted[i]),
-                          "p": [round(float(v), 3) for v in probs[i]]})
+                          "unfamiliar": bool(unfamiliar[i]), "p": [round(float(v), 3) for v in probs[i]]})
 
         def key(i):
             return (TIER_RANK[tier_of_class(names[i])], SEVERITY_RANK[names[i]], conf[i])
@@ -239,7 +263,7 @@ class FieldPipeline:
                 "image_size": [W, H],
                 "settings": {"detector_conf": self.detector.conf, "cnn_sure": self.cnn_sure, "crop": CROP},
                 "decisive": decisive,
-                "found": len(cells), "counted": len(idx_counted), "set_aside": len(set_aside),
+                "found": len(cells), "counted": len(idx_counted), "set_aside": len(set_aside), "unfamiliar": int(unfamiliar.sum()),
                 "counted_by_tier": counts_by_tier,
                 "timings": {"detect_s": round(detect_s, 2), "classify_s": round(classify_s, 2)},
                 "cells": cells,
@@ -266,7 +290,8 @@ def build_pipeline():
                            + ". Fix the file paths, or set CERVIGRADE_ALLOW_PLACEHOLDER=1 to run with placeholder numbers on purpose.")
     if allow_placeholder:
         print("[pipeline] PLACEHOLDER MODE is on: grades are not from the real model.")
-    return FieldPipeline(detector, classifier)
+    gate = FeatureGate.load() if classifier.is_real else None       # the gate describes the real grader's features, so a placeholder has none
+    return FieldPipeline(detector, classifier, gate=gate)
 
 
 # The pipeline the running server uses, built once when the module is first imported.

@@ -61,7 +61,7 @@ export class SlideDetailPage extends Page {
     const box = el("div", { class: "results flat" });
     if (!o.tier) {
       box.append(el("div", { class: "verdict" }, el("div", {}, el("div", { class: "eyebrow" }, "Overall result"), el("div", { class: "verdict-tier" }, "No result"),
-        el("p", { class: "verdict-line" }, "None of the images could be read. Try JPG or PNG files."))));
+        el("p", { class: "verdict-line" }, "None of the images could be graded. The message on each image says why: it may be unreadable, or not a Pap smear photo."))));
       return box;
     }
     const t = o.tier, g = o.class;
@@ -82,7 +82,7 @@ export class SlideDetailPage extends Page {
     if (o.mock) notes.push("This server is running a placeholder model, so these grades are not real.");
     if (o.low_confidence_images) notes.push(`${plural(o.low_confidence_images, "image has", "images have")} low confidence and ${o.low_confidence_images === 1 ? "is" : "are"} worth a closer look.`);
     const unread = o.images_total - o.images_read;
-    if (unread) notes.push(`${plural(unread, "image")} could not be read.`);
+    if (unread) notes.push(`${plural(unread, "image")} could not be graded. The message on the image says why.`);
     if (notes.length) box.append(el("div", { class: "warn" }, notes.join(" ")));
     return box;
   }

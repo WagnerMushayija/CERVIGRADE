@@ -9,11 +9,24 @@ import pytest
 
 from services.classifiers import Classifier
 from services.grading import CLASS_NAMES
+from services.ood import FeatureGate
 from services.pipeline import CellDetector, FieldPipeline, crop_at
 
 
-def png(width, height):
-    ok, data = cv2.imencode(".png", np.full((height, width, 3), 128, dtype="uint8"))
+def smear_like(width, height, seed=0):
+    """A pale background with purple and pink blobs: not a real smear, but it passes the basic image check."""
+    rng = np.random.default_rng(seed)
+    img = np.full((height, width, 3), (235, 225, 230), dtype="uint8")                     # pale pink-grey background (BGR)
+    for _ in range(12):
+        centre = (int(rng.integers(0, width)), int(rng.integers(0, height)))
+        colour = (int(rng.integers(120, 200)), int(rng.integers(40, 110)), int(rng.integers(100, 170)))
+        cv2.circle(img, centre, int(rng.integers(8, 30)), colour, -1)
+    noise = rng.normal(0, 4, img.shape)
+    return np.clip(img + noise, 0, 255).astype("uint8")
+
+
+def png(width, height, image=None):
+    ok, data = cv2.imencode(".png", smear_like(width, height) if image is None else image)
     return data.tobytes()
 
 
@@ -132,3 +145,80 @@ def test_placeholder_mode_starts_when_asked_for_on_purpose(monkeypatch):
     from services.pipeline import build_pipeline
     monkeypatch.setenv("CERVIGRADE_ALLOW_PLACEHOLDER", "1")
     assert build_pipeline().classifier.is_real is False
+
+
+# ---- the input check (layer 1 in services/validation.py, layer 2 in services/ood.py)
+
+def test_a_flat_grey_image_is_refused_before_any_model_runs():
+    flat = np.full((1000, 1000, 3), 128, dtype="uint8")
+    r = FieldPipeline(FakeDetector(BOXES), FakeClassifier([("HSIL", 0.99)] * 3)).analyze(png(1000, 1000, flat))
+    assert r["error"].startswith("Not graded") and "flat" in r["error"]
+
+
+def test_a_tiny_image_is_refused():
+    r = FieldPipeline(FakeDetector(BOXES), FakeClassifier([("HSIL", 0.99)])).analyze(png(32, 32))
+    assert "too small" in r["error"]
+
+
+class FeatureClassifier(FakeClassifier):
+    """A fake grader that also reports a feature vector for each crop: `features` is the vector every crop gets."""
+
+    def __init__(self, answers, features):
+        super().__init__(answers)
+        self._features = np.asarray(features, dtype="float64")
+
+    def predict_with_features(self, crops):
+        return self.predict(crops), np.tile(self._features, (len(crops), 1))
+
+
+def make_gate():
+    """A gate fitted on tight clusters around (0, 0) and (5, 5), with its limit set from held-out points near them."""
+    rng = np.random.default_rng(1)
+    train = np.concatenate([rng.normal(0, 0.3, (200, 2)), rng.normal(5, 0.3, (200, 2))])
+    labels = np.array([0] * 200 + [1] * 200)
+    gate = FeatureGate.fit(train, labels, shrinkage=0.05)
+    gate.calibrate(np.concatenate([rng.normal(0, 0.3, (100, 2)), rng.normal(5, 0.3, (100, 2))]), 99)
+    return gate
+
+
+def run_gated(features, answers=(("HSIL", 0.99),) * 3, size=(1000, 1000)):
+    pipe = FieldPipeline(FakeDetector(BOXES), FeatureClassifier(list(answers), features), gate=make_gate())
+    return pipe.analyze(png(*size))
+
+
+def test_cells_that_look_like_the_training_cells_are_graded_as_usual():
+    r = run_gated([0.1, -0.1])
+    assert r["predicted_class"] == "HSIL" and r["detections"]["unfamiliar"] == 0
+
+
+def test_a_photo_whose_cells_are_unlike_the_training_cells_is_refused_with_no_grade():
+    r = run_gated([40.0, -30.0])                 # far from both groups, like a car photo
+    assert r["error"].startswith("Not graded") and "predicted_class" not in r
+
+
+def test_one_unfamiliar_cell_is_set_aside_and_cannot_decide_the_result():
+    pipe = FieldPipeline(FakeDetector(BOXES), MixedFeatures([("Negative", 0.99), ("Negative", 0.99), ("SCC", 0.99)]), gate=make_gate())
+    r = pipe.analyze(png(1000, 1000))
+    assert r["predicted_class"] == "Negative"                   # the unfamiliar SCC does not count
+    assert r["detections"]["unfamiliar"] == 1 and r["detections"]["cells"][2]["unfamiliar"] is True
+    assert r["low_confidence"] is True                          # but a worse unsure cell still says "look closer"
+
+
+class MixedFeatures(FakeClassifier):
+    """Two ordinary cells, then one far-away cell."""
+
+    def predict_with_features(self, crops):
+        feats = np.array([[0.0, 0.0], [5.0, 5.0], [40.0, -30.0]])[:len(crops)]
+        return self.predict(crops), feats
+
+
+def test_a_small_image_that_is_unlike_the_training_cells_is_refused_too():
+    pipe = FieldPipeline(FakeDetector([]), FeatureClassifier([("LSIL", 0.9)], [40.0, -30.0]), gate=make_gate())
+    r = pipe.analyze(png(200, 200))
+    assert r["error"].startswith("Not graded")
+
+
+def test_without_a_gate_file_the_server_starts_with_layer_one_only(monkeypatch, tmp_path):
+    monkeypatch.setenv("CERVIGRADE_ALLOW_PLACEHOLDER", "1")
+    from services import ood
+    assert ood.FeatureGate.load(str(tmp_path / "missing.npz")) is None

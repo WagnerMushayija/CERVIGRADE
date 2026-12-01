@@ -8,6 +8,7 @@ from fastapi.responses import FileResponse, RedirectResponse
 from core import institution
 from core.config import FRONTEND_FILE
 from services.grading import CLASS_NAMES, LOW_CONFIDENCE, SEVERITY_ORDER, TIER_LABELS, TIER_MEMBERS
+from services.ood import REJECT_SHARE
 from services.pipeline import PIPELINE
 
 router = APIRouter()
@@ -35,4 +36,5 @@ def health():
             "tier_labels": TIER_LABELS, "low_confidence_below": LOW_CONFIDENCE, "using_real_model": PIPELINE.classifier.is_real,
             "model_name": name, "model_version": version, "detector": PIPELINE.detector.identity,
             "detector_conf": PIPELINE.detector.conf, "cnn_sure": PIPELINE.cnn_sure,
+            "input_check": {"basic": True, "feature_gate": PIPELINE.gate is not None, "refuse_when_unfamiliar_share": REJECT_SHARE},
             "email_domains": None if institution.OPEN_TO_ANY else list(institution.DOMAINS)}

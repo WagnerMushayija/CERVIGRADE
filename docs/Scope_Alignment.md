@@ -22,7 +22,8 @@ Figures come from the training and evaluation notebooks and the project notes. R
 | PostgreSQL, object storage, separate services in Docker on a cloud VM | A deployable server setup | **Not implemented, changed:** one backend, an SQLite file and a local folder, running on the user's computer | `db/database.py`; `docs/How_CerviGrade_Works.md` |
 | Web hosting for the prototype ($20 budget) | A link people can open at any time | **Not implemented.** No free host could hold an app that peaks near 2 GB of memory, and no student credit was available. A temporary public link is possible with a free tunnel | README, "Sharing it for a demo" |
 | Usability study with at least five practitioners in Kigali; effect of Grad-CAM on trust; changes needed in the screening pathway | Answer research questions 3 and 4 | **Not implemented.** It needs ethics clearance first and was postponed. A study design is drafted: the same photos with and without the heatmap, then a short questionnaire | None yet |
-| Automated testing (added for this assignment) | Show the code works and keeps working | **Completed.** 44 unit tests and 11 browser tests, one set per role | `src/app/backend/tests/`, `tests/e2e/` |
+| Automated testing (added for this assignment) | Show the code works and keeps working | **Completed.** 67 unit tests and 12 browser tests, one set per role | `src/app/backend/tests/`, `tests/e2e/` |
+| Input check on every image (added after the defence panel's live test) | Refuse pictures that are not Pap smear photographs instead of grading them | **Completed in code and tested for logic.** Layer 1 (basic image rules) and layer 2 (feature distance, needs `models/ood_stats.npz` from `notebooks/06_input_check`). Rates on real images come from that notebook. | `services/validation.py`, `services/ood.py` |
 
 ## Scope changes, in short
 

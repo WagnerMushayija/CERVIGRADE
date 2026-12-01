@@ -21,6 +21,7 @@ Every notebook here was run on Kaggle (GPU for training). Folders follow the ord
 | Grouping the grades (three tiers, four classes), SCC after grouping | `05_analysis/grouping_check.ipynb` | 15 |
 | Grad-CAM deletion test | Not a notebook yet (see the log, row 17) | 17 |
 | Software tests | `src/app/backend/tests/` | 18 |
+| Input check on real images: fit `models/ood_stats.npz`, then measure how many non-smear pictures are refused | `06_input_check/input_check_gate.ipynb` (scripts: `src/evaluation/fit_ood_gate.py`, `input_gate_check.py`) | after the defence |
 
 ## Folders
 
@@ -29,6 +30,7 @@ Every notebook here was run on Kaggle (GPU for training). Folders follow the ord
 - `03_detector` - box making, detector training, IoU, detector on whole slides.
 - `04_pipeline_tests` - the detector and classifier used together, and on other data.
 - `05_analysis` - analysis of saved results, nothing retrained.
+- `06_input_check` - fits and measures the input check that refuses pictures that are not smears (needs the CRIC crops, Mendeley and a set of non-smear pictures as Kaggle inputs).
 - `archive` - the earlier assignment notebook (`ModelNotebook.ipynb`) and the script that built it. Kept for the record, not used by the results.
 
 ## Notes

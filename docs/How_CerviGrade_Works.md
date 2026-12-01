@@ -9,7 +9,7 @@ CerviGrade is two programs that talk to each other over HTTP:
 - **The backend** (`src/app/backend/`) is a Python program built with FastAPI. It does everything that matters: sign-in, saving records, running the detector and the CNN, making the Grad-CAM pictures.
 - **The frontend** (`src/app/frontend/`) is a web page: `index.html` plus a `css/` and a `js/` folder of plain JavaScript. It only draws screens and calls the backend. The backend also hands the page out, at `/app`.
 
-Both run **on your own laptop**. Nothing is hosted online unless you share it with a tunnel. When the page says "images are kept on the computer running the server", that computer is your laptop.
+Both run on one server process. You can run it on your own laptop, or use the copy hosted on an Azure virtual machine (http://4.222.184.40:8000/app, plain HTTP, only while the VM is on). When the page says "images are kept on the computer running the server", that is the laptop or the virtual machine that runs it.
 
 You start it with:
 
@@ -82,7 +82,7 @@ The OOP ideas, in your own code: **abstraction and polymorphism** (`Classifier` 
 
 **Type:** SQLite. It is a real relational (SQL) database that lives in a single file, so there is no server to install. The backend talks to it through SQLModel, an ORM: each table is a Python class in `models/`, and the queries are written in Python instead of SQL text.
 
-**Why not PostgreSQL?** The proposal (section 3.9) names PostgreSQL. For a laptop prototype SQLite is simpler, and the tables follow the same entity-relationship diagram, so they can move to PostgreSQL later. State this as a known difference from the proposal. It is not a mistake.
+**Why not PostgreSQL?** The proposal (section 3.9) names PostgreSQL. For a single-server prototype SQLite is simpler, and the tables follow the same entity-relationship diagram, so they can move to PostgreSQL later. State this as a known difference from the proposal. It is not a mistake.
 
 **The six tables:**
 
@@ -161,8 +161,8 @@ Small photos (400 pixels or less on both sides) skip the detector and are graded
 
 ## 7. Questions you may be asked
 
-- **Is it hosted?** Not permanently. It runs on a laptop. Hosting needs a machine with about 2 GB of free memory, because TensorFlow and PyTorch are heavy.
-- **Where is patient data?** In `app_data/` on that laptop. Patients are pseudonym codes, never names.
+- **Is it hosted?** Yes, as a prototype on one Azure virtual machine (4 GB of memory) while it is switched on. It can also run on a laptop. Either way the machine needs about 2 GB of free memory, because TensorFlow and PyTorch are heavy.
+- **Where is patient data?** In `app_data/` on the machine that runs the server. Patients are pseudonym codes, never names.
 - **Who can get in?** Only `@alustudent.com` addresses, and only accounts an admin has created. There is no public sign-up.
 - **Is the database secure?** Passwords are hashed with a salt. The file itself is not encrypted, so it should stay on a trusted machine.
 - **Is it a medical device?** No. It is a research prototype that suggests a grade. A clinician confirms or corrects it.
